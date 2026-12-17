@@ -64,7 +64,9 @@ You'll need:
 3. Press F5 or click the play button in the upper-right corner to start the game.
 
 "Local" play works right away. For "Online" play, set up Nakama and the game
-server as described in [EDGEGAP.md](EDGEGAP.md).
+server as described in [EDGEGAP.md](EDGEGAP.md): `./scripts/edgegap-setup.sh`
+(or `.ps1`) builds the server image, pushes it and creates the Edgegap app version
+through the Edgegap API ("Set up with the API" in EDGEGAP.md).
 
 Licence
 -------

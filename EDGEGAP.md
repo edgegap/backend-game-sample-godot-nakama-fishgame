@@ -38,6 +38,7 @@ Match won ──▶ server records the win in Nakama ──STOP──▶ deploym
 | `autoload/EdgegapServer.gd` | Dedicated server mode: listens, reports READY / connections / STOP to Nakama, stops itself. |
 | `Main.gd`, `Game.gd`, `actors/Player.gd`, `components/Hitbox.gd` | Game flow. Online, the server (peer 1) owns rounds, pickups, hits and deaths. |
 | `nakama/` | Nakama 3.42 + a Go module: Fleet Manager, matchmaker hook, authoritative `fish_game_wins` leaderboard. |
+| `scripts/edgegap-setup.sh`, `.ps1` | Builds and pushes the server image and creates the Edgegap app version through the API. |
 | `server/Dockerfile` | Exports the "Linux Server" preset to a `.pck` and runs it with headless Godot. |
 | `tests/` | Local smoke test, and the network test client used locally and on Edgegap. |
 
@@ -51,24 +52,67 @@ Match won ──▶ server records the win in Nakama ──STOP──▶ deploym
 
 ## 1. Put the game server on Edgegap
 
-Build the image from the repository root and push it to your Edgegap registry
-(dashboard > Container Registry has the project, username and token):
+Set up with the API: one script builds `server/Dockerfile`, pushes the image
+with short-lived registry credentials (deleted when it finishes), and creates
+the application `fishgame-godot` and a version named with the UTC time
+(`YYYYMMDD-HHMM`). Export your token (with its `token ` prefix) first:
 
 ```bash
-docker build --platform linux/amd64 -f server/Dockerfile -t registry.edgegap.com/<project>/fishgame-godot:1.0.0 .
+export EDGEGAP_API_TOKEN="token <your-token>"
+./scripts/edgegap-setup.sh
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:EDGEGAP_API_TOKEN = "token <your-token>"
+.\scripts\edgegap-setup.ps1
+```
+
+It prints `EDGEGAP_APPLICATION`, `INITIAL_EDGEGAP_VERSION` and
+`EDGEGAP_PORT_NAME` for step 2. It is safe to run again: the registry and the
+application are reused, and each run adds a new version. `EDGEGAP_APP` renames
+the application, `IMAGE` pushes an image you built yourself.
+
+The version it creates: 0.5 vCPU, 512 MB, one port (name `gameport`, 7777,
+UDP) and a 30 minute max duration (the server also stops itself).
+
+<details>
+<summary>The same steps with curl</summary>
+
+```bash
+API=https://api.edgegap.com
+H="Authorization: $EDGEGAP_API_TOKEN"
+
+# Registry (idempotent) -> registry_host and project
+curl -sX POST $API/v3/container-registry -H "$H"
+
+# Short-lived credentials -> id, username, secret
+curl -sX POST $API/v3/container-registry/short-lived-credentials -H "$H" \
+  -H "Content-Type: application/json" -d '{"label":"fishgame-setup"}'
 ```
 
 ```bash
-docker push registry.edgegap.com/<project>/fishgame-godot:1.0.0
+echo "<secret>" | docker login registry.edgegap.com --username "<username>" --password-stdin
+docker build --platform linux/amd64 -f server/Dockerfile -t registry.edgegap.com/<project>/fishgame-godot:<version> .
+docker push registry.edgegap.com/<project>/fishgame-godot:<version>
+curl -sX DELETE $API/v3/container-registry/short-lived-credentials/<id> -H "$H"
 ```
 
-In the Edgegap dashboard, create the application `fishgame-godot` and a
-version `1.0.0`:
+```bash
+curl -sX POST $API/v1/app -H "$H" -H "Content-Type: application/json" \
+  -d '{"name":"fishgame-godot","is_active":true,"image":"<base64 icon>"}'
 
-- Image `<project>/fishgame-godot`, tag `1.0.0`, with your registry username and token.
-- 0.5 vCPU, 512 MB.
-- One port: name `gameport`, 7777, UDP.
-- A max duration (30 minutes is plenty; the server also stops itself).
+curl -sX POST $API/v1/app/fishgame-godot/version -H "$H" -H "Content-Type: application/json" -d '{
+  "name":"<version>","is_active":true,"docker_repository":"registry.edgegap.com",
+  "registry_profile":"Edgegap","docker_image":"<project>/fishgame-godot","docker_tag":"<version>",
+  "req_cpu":512,"req_memory":512,"req_video":0,"max_duration":30,
+  "ports":[{"port":7777,"protocol":"UDP","to_check":false,"tls_upgrade":false,"name":"gameport"}]}'
+```
+
+</details>
+
+You can also do this in the Edgegap dashboard (Container Registry, then Applications).
 
 The server needs no environment variables of its own: the Fleet Manager passes
 it Nakama's callback URLs on every deployment.
@@ -81,7 +125,7 @@ cp nakama/.env.example nakama/.env
 
 Fill in `nakama/.env`:
 
-- `EDGEGAP_API_TOKEN`: your Edgegap API token, with its `token ` prefix. It is
+- `EDGEGAP_API_TOKEN`: your Edgegap API token (dashboard > User Settings > Tokens), with its `token ` prefix. It is
   org-wide, so it stays in this file and in Nakama only.
 - `EDGEGAP_APPLICATION`, `INITIAL_EDGEGAP_VERSION`, `EDGEGAP_PORT_NAME`: the
   application, version and port name from step 1.
